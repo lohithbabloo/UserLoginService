@@ -77,8 +77,8 @@ public class SecurityConfig {
             "https://authify.duckdns.org","http://localhost:3000","http://localhost:3001","http://localhost:8080"
         ));
         cors.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-        cors.setAllowedHeaders(Arrays.asList("Authorization", "Cache-Control", "Content-Type", "X-XSRF-TOKEN","X-Request-ID"));
-        cors.setExposedHeaders(Arrays.asList("X-Request-ID"));
+        cors.setAllowedHeaders(Arrays.asList("Authorization", "Cache-Control", "Content-Type", "X-XSRF-TOKEN", CorrelationIdFilter.HEADER_NAME));
+        cors.setExposedHeaders(Arrays.asList(CorrelationIdFilter.HEADER_NAME));
         cors.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", cors);
