@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
 
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,6 +17,8 @@ import learning.project.userloginservice.service.JwtService;
 
 @Component
 public class CookieUtil {
+    @Value("${app.cookies.secure:false}")
+    private boolean secure;
     private JwtService jwtService;
     public CookieUtil(JwtService jwtService){
         this.jwtService = jwtService;
@@ -37,8 +40,15 @@ public class CookieUtil {
         Map<String, Object> claims = new HashMap<>();
         claims.put("type",tokenType);
         String generatedToken = jwtService.generateToken(userId, claims,maxAge);
-        ResponseCookie cookie = ResponseCookie.from(tokenType,generatedToken).httpOnly(true).sameSite("Lax").maxAge(maxAge).secure(false).path("/").build();
+        ResponseCookie cookie = ResponseCookie.from(tokenType,generatedToken).httpOnly(true).sameSite("Lax").maxAge(maxAge).secure(secure).path("/").build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());;
+    }
+
+    public void clearAuthenticationCookies(HttpServletResponse response) {
+        for (String name : new String[] { "JWT_TOKEN", "RETRY_TOKEN" }) {
+            response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(name, "").httpOnly(true)
+                    .sameSite("Lax").secure(secure).path("/").maxAge(Duration.ZERO).build().toString());
+        }
     }
 
     public String extractUserId(HttpServletRequest request){

@@ -17,15 +17,21 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import learning.project.userloginservice.dto.GithubUserInfo;
 import learning.project.userloginservice.dto.OAuthUserInfo;
+import learning.project.userloginservice.config.TrustedRedirects;
+import learning.project.userloginservice.config.ReturnToAuthorizationRequestRepository;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 
 @Service
 public class OauthSuccessHandler implements AuthenticationSuccessHandler {
     private OAuth2AuthorizedClientService oAuth2AuthorizedClientService;
     private OauthUserService oauthUserService;
+    private final TrustedRedirects redirects;
 
-    public OauthSuccessHandler(OAuth2AuthorizedClientService oAuth2AuthorizedClientService,OauthUserService oauthUserService){
+    public OauthSuccessHandler(OAuth2AuthorizedClientService oAuth2AuthorizedClientService,OauthUserService oauthUserService,
+            TrustedRedirects redirects){
         this.oAuth2AuthorizedClientService = oAuth2AuthorizedClientService;
         this.oauthUserService = oauthUserService;
+        this.redirects = redirects;
     }
 
     @Override
@@ -35,7 +41,12 @@ public class OauthSuccessHandler implements AuthenticationSuccessHandler {
         String accessToken = extractAccessToken(auth); 
         OAuthUserInfo oauthUserInfo = prepareRequiredDto(auth.getPrincipal().getAttributes(), "github",accessToken);
         oauthUserService.saveOauthUser(oauthUserInfo, response);
-        response.sendRedirect("http://localhost:3001/");
+        if (request.getSession(false) != null) {
+            request.getSession(false).removeAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        }
+        String destination = (String) request.getAttribute(ReturnToAuthorizationRequestRepository.RETURN_TO);
+        response.setHeader("Cache-Control", "no-store");
+        response.sendRedirect(redirects.destination(destination));
     }
 
 

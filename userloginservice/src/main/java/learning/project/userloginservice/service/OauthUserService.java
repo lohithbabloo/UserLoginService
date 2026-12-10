@@ -10,6 +10,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.ObjectUtils;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
+import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.transaction.Transactional;
@@ -76,15 +79,29 @@ public class OauthUserService {
     @Transactional
     public ResponseEntity<?> getRefreshToken(HttpServletRequest request, HttpServletResponse response) {
         String retryToken = CookieUtil.getCookie("RETRY_TOKEN", request);
-        if(!ObjectUtils.isEmpty(retryToken)){
-            if(jwtService.isTokenExpired(retryToken)){
-                Claims claims = jwtService.parseTokenAndRequireType(retryToken, "RETRY_TOKEN");
-                cookieUtil.generateTokenAddItToResponse(claims.getSubject(), response, "JWT_TOKEN", Duration.ofMinutes(15));
-                cookieUtil.generateTokenAddItToResponse(claims.getSubject(), response, "RETRY_TOKEN", Duration.ofMinutes(60));
-            }
+        response.setHeader("Cache-Control", "no-store");
+        if (ObjectUtils.isEmpty(retryToken)) return refreshFailure(response, "REFRESH_TOKEN_MISSING");
+        Claims claims;
+        try {
+            claims = jwtService.parseTokenAndRequireType(retryToken, "RETRY_TOKEN");
+        } catch (ExpiredJwtException exception) {
+            return refreshFailure(response, "REFRESH_TOKEN_EXPIRED");
+        } catch (JwtException | IllegalArgumentException exception) {
+            return refreshFailure(response, "REFRESH_TOKEN_INVALID");
         }
-        return new ResponseEntity<>(HttpStatus.FORBIDDEN);
+        if (ObjectUtils.isEmpty(claims.getSubject()) || userRepo.findByIdAndStatus(
+                claims.getSubject(), Constants.STATUS_ACTIVE).isEmpty()) {
+            return refreshFailure(response, "REFRESH_TOKEN_INVALID");
+        }
+        // Keep the refresh cookie's original absolute expiry; do not extend it on each refresh.
+        cookieUtil.generateTokenAddItToResponse(claims.getSubject(), response, "JWT_TOKEN", Duration.ofMinutes(15));
+        return ResponseEntity.noContent().build();
     }
 
+    private ResponseEntity<?> refreshFailure(HttpServletResponse response, String code) {
+        response.setHeader("X-Auth-Error", code);
+        cookieUtil.clearAuthenticationCookies(response);
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("code", code, "status", 401));
+    }
 }
 

@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.MalformedJwtException;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
 
@@ -44,6 +45,7 @@ public class JwtService {
 
     public Claims parseTokenAndRequireType(String token,String tokenType) {
         Claims claims = Jwts.parserBuilder().setSigningKey(getSignKey()).require("type",tokenType).build().parseClaimsJws(token).getBody();
+        if (claims.getExpiration() == null) throw new MalformedJwtException("Token expiration is required");
         return claims;
     }
 
