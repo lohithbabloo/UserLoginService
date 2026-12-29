@@ -32,13 +32,14 @@ public class OAuthProvider {
     @Column(name = "PROVIDER_ID")
     private String providerId;
 
-    @Column(name = "ACCESS_TOKEN")
-    private String accessToken;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "ENCRYPTED_ACCESS_TOKEN", columnDefinition = "text")
+    private String encryptedAccessToken;
 
     @Column(name = "TOKEN_STATUS")
     private String tokenStatus;
 
     @ManyToOne
     @JoinColumn(name = "OAUTH_USER_ID")
-    private OAuthUser oAuthUser;;
+    private OAuthUser oAuthUser;
 }
