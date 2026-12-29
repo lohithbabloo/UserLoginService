@@ -2,13 +2,10 @@ package learning.project.userloginservice.dto;
 
 import java.util.Map;
 
-import lombok.Data;
-
-@Data
 public class GithubUserInfo implements OAuthUserInfo{
-    private Map<String,Object> userDetails;
-    private String accessToken;
-    private String oAuthProvider;
+    private final Map<String,Object> userDetails;
+    private final String accessToken;
+    private final String oAuthProvider;
 
     public GithubUserInfo(Map<String,Object> userDetails,String oAuthProvider,String accessToken){
         this.userDetails = userDetails;
@@ -37,6 +34,7 @@ public class GithubUserInfo implements OAuthUserInfo{
     }
 
     @Override
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public String getAccessToken() {
         return accessToken;
     }

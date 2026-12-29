@@ -85,5 +85,6 @@ class OAuthReturnFlowTest {
         assertEquals(target, response.getRedirectedUrl());
         assertNull(callback.getSession().getAttribute("SPRING_SECURITY_CONTEXT"));
         verify(users).saveOauthUser(any(), eq(response));
+        verify(clients).removeAuthorizedClient("github", "42");
     }
 }

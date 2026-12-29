@@ -26,11 +26,13 @@ import learning.project.userloginservice.repository.OAuthUserRepository;
 class JwtAuthCustomFilterTest {
     private final JwtService jwt = new JwtService();
     private final OAuthUserRepository users = mock(OAuthUserRepository.class);
-    private final JwtAuthCustomFilter filter = new JwtAuthCustomFilter(jwt, users);
+    private final SessionStore sessions = mock(SessionStore.class);
+    private final JwtAuthCustomFilter filter = new JwtAuthCustomFilter(jwt, users, sessions);
     private byte[] key;
 
     @BeforeEach
     void setup() {
+        when(sessions.active(any())).thenReturn(true);
         key = new byte[32];
         new SecureRandom().nextBytes(key);
         ReflectionTestUtils.setField(jwt, "secret", Base64.getEncoder().encodeToString(key));
@@ -80,6 +82,17 @@ class JwtAuthCustomFilterTest {
             assertNull(SecurityContextHolder.getContext().getAuthentication());
         }
         assertEquals(0, operations.get());
+    }
+
+    @Test
+    void revokedSessionCannotReachOperation() throws Exception {
+        when(sessions.active(any())).thenReturn(false);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/v1/user");
+        request.setCookies(new Cookie("JWT_TOKEN", token("JWT_TOKEN", Duration.ofMinutes(5))));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        filter.doFilter(request, response, (req, res) -> fail("Revoked session reached operation"));
+        assertEquals(401, response.getStatus());
+        assertTrue(response.getContentAsString().contains("SESSION_REVOKED"));
     }
 
     @Test

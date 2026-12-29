@@ -31,7 +31,10 @@ public class JwtAuthCustomFilter extends OncePerRequestFilter{
     private final OAuthUserRepository oAuthUserRepository;
 
 
-    public JwtAuthCustomFilter(JwtService jwtService,OAuthUserRepository oAuthUserRepository) {
+    private final SessionStore sessions;
+
+    public JwtAuthCustomFilter(JwtService jwtService,OAuthUserRepository oAuthUserRepository, SessionStore sessions) {
+        this.sessions = sessions;
         this.jwtService = jwtService;
         this.oAuthUserRepository = oAuthUserRepository;
     }
@@ -61,6 +64,10 @@ public class JwtAuthCustomFilter extends OncePerRequestFilter{
             return;
         } catch (JwtException | IllegalArgumentException exception) {
             reject(response, "ACCESS_TOKEN_INVALID");
+            return;
+        }
+        if (!sessions.active(claims)) {
+            reject(response, "SESSION_REVOKED");
             return;
         }
         Optional<OAuthUser> oAuthUser = oAuthUserRepository.findById(claims.getSubject());

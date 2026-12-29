@@ -25,6 +25,11 @@ public class AuthenticationController {
     private OauthUserService oauthUserService;
     
 
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        return oauthUserService.logout(request, response);
+    }
+
     @PostMapping("/refreshToken")
     public ResponseEntity<?> getRefreshToken(HttpServletRequest request, HttpServletResponse response) {
         return oauthUserService.getRefreshToken(request, response);

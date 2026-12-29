@@ -28,6 +28,12 @@ class RefreshTokenTest {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         ReflectionTestUtils.setField(jwt, "secret", Base64.getEncoder().encodeToString(key));
+        SessionStore sessions = mock(SessionStore.class);
+        when(sessions.rotate(any())).thenAnswer(call -> {
+            io.jsonwebtoken.Claims claims = call.getArgument(0);
+            return new SessionStore.Grant(java.util.UUID.randomUUID(), 1, claims.getExpiration().toInstant());
+        });
+        ReflectionTestUtils.setField(service, "sessions", sessions);
         ReflectionTestUtils.setField(service, "jwtService", jwt);
         ReflectionTestUtils.setField(service, "userRepo", users);
         ReflectionTestUtils.setField(service, "cookieUtil", new CookieUtil(jwt));
@@ -44,10 +50,14 @@ class RefreshTokenTest {
     @Test
     void validSignedRefreshIssuesAccessWithoutExtendingRefreshExpiry() {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setCookies(new Cookie("RETRY_TOKEN", token("RETRY_TOKEN", Duration.ofMinutes(5))));
+        String original = token("RETRY_TOKEN", Duration.ofMinutes(5));
+        request.setCookies(new Cookie("RETRY_TOKEN", original));
         MockHttpServletResponse response = new MockHttpServletResponse();
         assertEquals(204, service.getRefreshToken(request, response).getStatusCode().value());
-        assertEquals(1, response.getHeaders("Set-Cookie").size());
+        assertEquals(2, response.getHeaders("Set-Cookie").size());
+        var rotated = jwt.parseTokenAndRequireType(response.getCookie("RETRY_TOKEN").getValue(), "RETRY_TOKEN");
+        assertEquals(1, rotated.get("gen"));
+        assertEquals(jwt.extractExpiration(original), rotated.getExpiration());
         String cookie = response.getHeader("Set-Cookie");
         assertTrue(cookie.startsWith("JWT_TOKEN="));
         assertTrue(cookie.contains("HttpOnly"));

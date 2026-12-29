@@ -4,6 +4,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URI;
+import learning.project.userloginservice.service.SessionStore;
+import learning.project.userloginservice.service.GithubTokenCipher;
+import learning.project.userloginservice.controller.UserController;
+import learning.project.userloginservice.operation.UserOperation;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -64,6 +68,7 @@ class RequestCorrelationIntegrationTest {
     @Autowired ServletContext servletContext;
     @Autowired RequestLoggingConfig registrations;
     @Autowired DelegatingFilterProxyRegistrationBean securityRegistration;
+    @Autowired SessionStore sessions;
     @Autowired JwtAuthCustomFilter jwtFilter;
     @Autowired JwtService jwtService;
     @Autowired OAuthUserRepository users;
@@ -72,7 +77,10 @@ class RequestCorrelationIntegrationTest {
 
     @BeforeEach
     void resetTestState() {
-        reset(jwtService, users, successHandler, failureHandler);
+        reset(jwtService, users, successHandler, failureHandler, sessions);
+        when(sessions.active(any())).thenReturn(true);
+        when(sessions.rotate(any())).thenReturn(new SessionStore.Grant(UUID.randomUUID(), 1,
+                java.time.Instant.now().plusSeconds(600)));
         ProbeController.WRITES.set(0);
     }
 
@@ -138,6 +146,43 @@ class RequestCorrelationIntegrationTest {
         String cookie = response.headers().allValues("Set-Cookie").stream()
                 .filter(value -> value.startsWith("XSRF-TOKEN=")).findFirst().orElseThrow().split(";", 2)[0];
         return new String[] { (String) body.get("token"), cookie };
+    }
+
+    @Test
+    void logoutRequiresCsrfAndClearsCookiesEvenWhenRepeated() throws Exception {
+        var client = HttpClient.newHttpClient();
+        var url = URI.create(endpoint("/auth/v1/logout"));
+        var denied = client.send(HttpRequest.newBuilder(url).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, denied.statusCode());
+        verify(sessions, never()).revoke(any());
+        String[] csrf = csrf();
+        var claims = Jwts.claims().setSubject("logout-user");
+        when(jwtService.parseTokenAndRequireType("refresh", "RETRY_TOKEN")).thenReturn(claims);
+        for (String cookies : new String[]{csrf[1] + "; RETRY_TOKEN=refresh", csrf[1]}) {
+            var result = client.send(HttpRequest.newBuilder(url).header("Cookie", cookies)
+                    .header("X-XSRF-TOKEN", csrf[0]).header("X-Request-ID", "185810ca-f241-4fb3-996e-3a0766b91235")
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(204, result.statusCode());
+            assertEquals("185810ca-f241-4fb3-996e-3a0766b91235", result.headers().firstValue("X-Request-ID").orElseThrow());
+            for (String name : new String[]{"JWT_TOKEN", "RETRY_TOKEN"}) {
+                assertTrue(result.headers().allValues("Set-Cookie").stream().anyMatch(value ->
+                        value.startsWith(name + "=") && value.contains("Max-Age=0") && value.contains("HttpOnly")));
+            }
+        }
+        verify(sessions).revoke(claims);
+    }
+
+    @Test
+    void logoutAllUsesAuthenticatedPrincipal() throws Exception {
+        String[] csrf = csrf();
+        activeAccess("access", "current-user");
+        var url = URI.create(endpoint("/api/v1/user/logout-all"));
+        var result = HttpClient.newHttpClient().send(HttpRequest.newBuilder(url)
+                .header("Cookie", csrf[1] + "; JWT_TOKEN=access").header("X-XSRF-TOKEN", csrf[0])
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, result.statusCode());
+        verify(sessions).revokeAll("current-user");
     }
 
     @Test
@@ -290,13 +335,16 @@ class RequestCorrelationIntegrationTest {
     })
     @EnableMethodSecurity
     @Import({SecurityConfig.class, RequestLoggingConfig.class, TrustedRedirects.class, ProbeController.class,
-        AuthenticationController.class, OauthUserService.class, CookieUtil.class})
+        AuthenticationController.class, UserController.class, OauthUserService.class, CookieUtil.class})
     static class TestApplication {
+        @Bean SessionStore sessions() { return mock(SessionStore.class); }
+        @Bean UserOperation operation() { return mock(UserOperation.class); }
+        @Bean GithubTokenCipher githubTokens() { return mock(GithubTokenCipher.class); }
         @Bean JwtService jwtService() { return mock(JwtService.class); }
         @Bean OAuthUserRepository users() { return mock(OAuthUserRepository.class); }
         @Bean OAuthProviderRepository providers() { return mock(OAuthProviderRepository.class); }
-        @Bean JwtAuthCustomFilter jwtFilter(JwtService jwt, OAuthUserRepository users) {
-            return new JwtAuthCustomFilter(jwt, users);
+        @Bean JwtAuthCustomFilter jwtFilter(JwtService jwt, OAuthUserRepository users, SessionStore store) {
+            return new JwtAuthCustomFilter(jwt, users, store);
         }
         @Bean OauthSuccessHandler successHandler() { return mock(OauthSuccessHandler.class); }
         @Bean OauthFailureHandler failureHandler() { return mock(OauthFailureHandler.class); }
