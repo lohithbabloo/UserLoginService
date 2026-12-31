@@ -75,6 +75,12 @@ class RequestCorrelationIntegrationTest {
     @Autowired OauthSuccessHandler successHandler;
     @Autowired OauthFailureHandler failureHandler;
 
+    @Test
+    void actuatorIsClosedAndProviderRequiresExplicitConfiguration() throws Exception {
+        assertEquals(401, send("/actuator/env", "test-closed", "GET").statusCode());
+        assertEquals(401, send("/.well-known/openid-configuration", "test-closed", "GET").statusCode());
+    }
+
     @BeforeEach
     void resetTestState() {
         reset(jwtService, users, successHandler, failureHandler, sessions);

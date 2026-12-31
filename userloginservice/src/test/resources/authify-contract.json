@@ -1,0 +1,40 @@
+{
+  "issuer": "https://authify.example.test",
+  "client": "devsync",
+  "origin": "https://devsync.example.test",
+  "login": "/oauth2/authorization/authify",
+  "callback": "/login/oauth2/code/authify",
+  "postLogout": "/",
+  "githubCallback": "/login/oauth2/code/github",
+  "backChannel": "/logout/connect/back-channel/authify",
+  "sessionStatus": "/internal/v1/session-status",
+  "profile": "/api/v1/user/me",
+  "onboarding": "/api/v1/user",
+  "csrf": "/api/v1/csrf",
+  "logout": "/api/v1/logout",
+  "github": "/api/v1/github/connection",
+  "disconnect": "/api/v1/github/disconnect",
+  "errors": {
+    "401": [
+      "SESSION_EXPIRED",
+      "SESSION_REVOKED"
+    ],
+    "403": [
+      "CSRF_INVALID"
+    ],
+    "404": [
+      "REPOSITORY_NOT_FOUND"
+    ],
+    "429": [
+      "RATE_LIMITED"
+    ],
+    "503": [
+      "IDENTITY_UNAVAILABLE"
+    ]
+  },
+  "correlation": "X-Request-ID",
+  "githubId": "42101",
+  "otherGithubId": "42102",
+  "scope": "openid",
+  "pkce": "S256"
+}

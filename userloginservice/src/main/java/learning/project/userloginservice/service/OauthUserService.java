@@ -47,30 +47,39 @@ public class OauthUserService {
     @Transactional
     public void saveOauthUser(OAuthUserInfo userDetails,HttpServletResponse response){
         if (!"github".equals(userDetails.getOAuthProvider())) throw new GithubTokenCipher.CredentialUnavailable();
-        OAuthProvider provider = getOauthProviderIfExists(userDetails.getId(), userDetails.getOAuthProvider());
-        if(ObjectUtils.isEmpty(provider)){
-            //user data
-            OAuthUser oAuthUser = new OAuthUser();
-            oAuthUser.setGithubUserName(userDetails.getUserName());
-            oAuthUser.setEmailAddress(userDetails.getEmailAddress());
-            oAuthUser.setUserStatus(Constants.STATUS_ACTIVE);
-            oAuthUser.setDevSyncUserOnboarded(false);
-            //provider data
-            provider = new OAuthProvider();
-            provider.setOAuthProvider(userDetails.getOAuthProvider());
-            provider.setProviderId(userDetails.getId());
-            provider.setTokenStatus(Constants.STATUS_ACTIVE);
-            provider.setOAuthUser(oAuthUser);
-            userRepo.save(oAuthUser);
-        }
+        OAuthProvider provider = resolveGithub(userDetails.getId(), userDetails.getUserName(), userDetails.getEmailAddress());
         String user = provider.getOAuthUser().getId();
+        provider.setTokenStatus(Constants.STATUS_ACTIVE);
         provider.setEncryptedAccessToken(githubTokens.encrypt(user, provider.getProviderId(), userDetails.getAccessToken()));
         providerRepo.save(provider);
         cookieUtil.issueSession(user, response, sessions.open(user));
     }
 
-    private OAuthProvider getOauthProviderIfExists(String providerId,String provider){
-        return providerRepo.findByProviderIdAndOAuthProviderAndTokenStatus(providerId, provider, Constants.STATUS_ACTIVE);
+    @Transactional
+    public String signIn(String githubId) {
+        return resolveGithub(githubId, null, null).getOAuthUser().getId();
+    }
+
+    private OAuthProvider resolveGithub(String id, String login, String email) {
+        if (id == null || !id.matches("[1-9][0-9]{0,19}")) throw new GithubTokenCipher.CredentialUnavailable();
+        OAuthProvider provider = providerRepo.identity(id, "github");
+        if (provider == null) {
+            OAuthUser user = new OAuthUser();
+            user.setEmailAddress(email);
+            user.setUserStatus(Constants.STATUS_ACTIVE);
+            user.setDevSyncUserOnboarded(false);
+            provider = new OAuthProvider();
+            provider.setOAuthProvider("github");
+            provider.setProviderId(id);
+            provider.setTokenStatus("Inactive");
+            provider.setOAuthUser(userRepo.save(user));
+            providerRepo.save(provider);
+        }
+        if (!Constants.STATUS_ACTIVE.equals(provider.getOAuthUser().getUserStatus())) {
+            throw new org.springframework.security.authentication.DisabledException("Inactive account");
+        }
+        if (login != null) provider.getOAuthUser().setGithubUserName(login);
+        return provider;
     }
  
 

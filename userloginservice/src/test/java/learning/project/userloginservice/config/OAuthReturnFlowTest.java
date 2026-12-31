@@ -24,6 +24,17 @@ import learning.project.userloginservice.service.OauthSuccessHandler;
 import learning.project.userloginservice.service.OauthUserService;
 
 class OAuthReturnFlowTest {
+    @Test
+    void denialNeverRedirectsOrEchoesProviderDetails() throws Exception {
+        var response = new MockHttpServletResponse();
+        new learning.project.userloginservice.service.OauthFailureHandler().onAuthenticationFailure(
+                new MockHttpServletRequest(), response,
+                new org.springframework.security.authentication.BadCredentialsException("upstream detail"));
+        assertEquals(401, response.getStatus());
+        assertNull(response.getRedirectedUrl());
+        assertFalse(response.getContentAsString().contains("upstream detail"));
+    }
+
     private final TrustedRedirects redirects = new TrustedRedirects("http://localhost:3001");
     private final ReturnToAuthorizationRequestRepository repository = new ReturnToAuthorizationRequestRepository(redirects);
     private final String target = "http://localhost:3001/repo.name/commits/abc1234?branch=feature%2Fone#file-2";

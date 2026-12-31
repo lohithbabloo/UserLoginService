@@ -7,6 +7,9 @@ import org.springframework.data.jpa.repository.Modifying;
 import learning.project.userloginservice.model.OAuthProvider;
 
 public interface OAuthProviderRepository extends JpaRepository<OAuthProvider,String>{
+    @Query("select p from OAuthProvider p where p.providerId = ?1 and p.oAuthProvider = ?2")
+    OAuthProvider identity(String providerId, String provider);
+
     @Query("SELECT p FROM OAuthProvider p WHERE p.providerId = ?1 AND p.oAuthProvider = ?2 AND p.tokenStatus = ?3")
     OAuthProvider findByProviderIdAndOAuthProviderAndTokenStatus(String id,String providerName,String tokenStatus);
 

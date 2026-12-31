@@ -1,6 +1,10 @@
 package learning.project.userloginservice.config;
 
 import java.util.Arrays;
+import org.springframework.core.annotation.Order;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -12,7 +16,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.NullSecurityContextRepository;
@@ -41,6 +45,29 @@ public class SecurityConfig {
         this.failureHandler = failureHandler;
     }
     @Bean
+    @Order(2)
+    SecurityFilterChain interactive(HttpSecurity http, TrustedRedirects redirects,
+            ObjectProvider<ProviderLogin> login) {
+        http.securityMatcher("/oauth2/authorization/**", "/login/oauth2/code/**")
+            .securityContext(c -> c.securityContextRepository(new RequestAttributeSecurityContextRepository()))
+            .requestCache(c -> c.requestCache(new NullRequestCache()))
+            .authorizeHttpRequests(a -> a.anyRequest().permitAll())
+            .oauth2Login(oauth -> oauth
+                .authorizationEndpoint(endpoint -> endpoint.authorizationRequestRepository(
+                    new ReturnToAuthorizationRequestRepository(redirects)))
+                .successHandler((request, response, auth) -> {
+                    var token = (OAuth2AuthenticationToken) auth;
+                    if ("github-sso".equals(token.getAuthorizedClientRegistrationId())) {
+                        login.getObject().complete(request, response, token);
+                    } else {
+                        successHandler.onAuthenticationSuccess(request, response, token);
+                    }
+                }).failureHandler(failureHandler));
+        return http.build();
+    }
+
+    @Bean
+    @Order(3)
     public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthCustomFilter customFilter,
             TrustedRedirects redirects) {
 
@@ -50,13 +77,10 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource(redirects)))
             .csrf(csrf -> csrf
                 .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse()).csrfTokenRequestHandler(handler)
-            ).oauth2Login(oauth -> oauth
-                .authorizationEndpoint(endpoint -> endpoint.authorizationRequestRepository(
-                    new ReturnToAuthorizationRequestRepository(redirects)))
-                .successHandler(successHandler).failureHandler(failureHandler))
-            .authorizeHttpRequests(auth -> auth    
-                .requestMatchers("/actuator/**").permitAll()
-                .requestMatchers("/oauth2/**", "/login/**").permitAll()
+            )
+            .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
+                .requestMatchers("/actuator/**").denyAll()
                 .requestMatchers("/auth/**").permitAll()
                 .requestMatchers(HttpMethod.OPTIONS).permitAll()
                 .anyRequest().authenticated()
@@ -75,7 +99,7 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
     }
 
     @Bean

@@ -16,7 +16,7 @@ public class OauthFailureHandler implements AuthenticationFailureHandler{
     @Override
     public void onAuthenticationFailure(HttpServletRequest request, HttpServletResponse response,
             AuthenticationException exception) throws IOException, ServletException {
-        response.sendRedirect("http://localhost:3000/forbidden");
+        learning.project.userloginservice.config.SecurityResponses.write(response, 401, "LOGIN_FAILED", false);
     }
 
 }
