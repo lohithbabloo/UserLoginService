@@ -33,3 +33,6 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Placeholder-only OIDC profile
+!src/main/resources/application-oidc.properties

@@ -13,7 +13,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import learning.project.userloginservice.model.OAuthUser;
 import learning.project.userloginservice.dto.CommitDto;
 import learning.project.userloginservice.dto.GithubRepoDto;
 import learning.project.userloginservice.operation.GithubOperation;
@@ -27,28 +28,28 @@ public class GithubController {
 
     
     @GetMapping("/user")
-    public ResponseEntity<?> getUserInfo(HttpServletRequest request){
-        return githubOperation.getUserInfoFromGithub(request);
+    public ResponseEntity<?> getUserInfo(@AuthenticationPrincipal OAuthUser user){
+        return githubOperation.getUserInfoFromGithub(user);
     }
 
     @GetMapping("/repos")
-    public ResponseEntity<List<GithubRepoDto>> getUserRepositoriesData(HttpServletRequest request){
-        return new ResponseEntity<>(githubOperation.getUserRepositoryData(request),HttpStatus.OK);
+    public ResponseEntity<List<GithubRepoDto>> getUserRepositoriesData(@AuthenticationPrincipal OAuthUser user){
+        return new ResponseEntity<>(githubOperation.getUserRepositoryData(user),HttpStatus.OK);
     }
 
     @GetMapping("/{repoName}/commits")
-    public ResponseEntity<List<CommitDto>> getRepoCommitDto(HttpServletRequest request,@PathVariable(required = true) String repoName){
-        return new ResponseEntity<>(githubOperation.getRepoCommitDetails(request, repoName),HttpStatus.OK);
+    public ResponseEntity<List<CommitDto>> getRepoCommitDto(@AuthenticationPrincipal OAuthUser user,@PathVariable(required = true) String repoName){
+        return new ResponseEntity<>(githubOperation.getRepoCommitDetails(user, repoName),HttpStatus.OK);
     }
 
     @PostMapping("/{repoName}/commits")
-    public ResponseEntity<List<CommitDto>> getFileChangesForCommit(HttpServletRequest request,@PathVariable(required = true) String repoName,@RequestBody List<String> sha){
-        return new ResponseEntity<>(githubOperation.getcommitData(request, repoName,sha),HttpStatus.OK);
+    public ResponseEntity<List<CommitDto>> getFileChangesForCommit(@AuthenticationPrincipal OAuthUser user,@PathVariable(required = true) String repoName,@RequestBody List<String> sha){
+        return new ResponseEntity<>(githubOperation.getcommitData(user, repoName,sha),HttpStatus.OK);
     }
 
     @GetMapping("/{repoName}/languages")
-    public ResponseEntity<?> getRepoLanguageDensity(HttpServletRequest request,@PathVariable String repoName){
-        return new ResponseEntity<>(githubOperation.getRepoLanguageDensity(repoName,request),HttpStatus.OK);
+    public ResponseEntity<?> getRepoLanguageDensity(@AuthenticationPrincipal OAuthUser user,@PathVariable String repoName){
+        return new ResponseEntity<>(githubOperation.getRepoLanguageDensity(repoName,user),HttpStatus.OK);
     }
 
     //one more to get the struture of the repo
