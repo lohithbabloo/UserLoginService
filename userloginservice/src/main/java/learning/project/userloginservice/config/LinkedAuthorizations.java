@@ -35,13 +35,22 @@ public class LinkedAuthorizations implements OAuth2AuthorizationService {
     @Override
     @Transactional
     public void save(OAuth2Authorization authorization) {
+        Revocations.lock(db, authorization.getPrincipalName());
+        if (authorization.getAccessToken() != null && !Boolean.TRUE.equals(db.queryForObject("""
+                select exists(select 1 from oidc_session_link l join spring_session s on s.session_id=l.provider_session
+                where l.authorization_id=? and s.expiry_time>? and not exists
+                (select 1 from revoked_sso where provider_session=l.provider_session))
+                """,Boolean.class,authorization.getId(),System.currentTimeMillis()))) {
+            throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
+        }
         delegate.save(authorization);
         if (authorization.getToken(OAuth2AuthorizationCode.class) == null || authorization.getAccessToken() != null) return;
         // Bind the exact browser that authorized this code, even when the subject has several sessions.
         var request = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getRequest();
         var session = request.getSession(false);
         String sid = (String) session.getAttribute("authify.sid");
-        if (sid == null) throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
+        if (sid == null || Boolean.TRUE.equals(db.queryForObject(
+                "select exists(select 1 from revoked_sso where provider_session=?)", Boolean.class, session.getId()))) throw new OAuth2AuthenticationException(OAuth2ErrorCodes.INVALID_GRANT);
         db.update("""
                 insert into oidc_session_link(authorization_id, client_id, subject, provider_session, sid)
                 values (?, ?, ?, ?, ?) on conflict (authorization_id) do nothing

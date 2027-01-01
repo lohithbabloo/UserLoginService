@@ -32,6 +32,8 @@ class ProviderFlowTest {
     final String secret = UUID.randomUUID().toString();
     final String hash = "{bcrypt}" + new BCryptPasswordEncoder().encode(secret);
     final AtomicInteger logins = new AtomicInteger();
+    final String secondSecret = UUID.randomUUID().toString();
+    String clientName = "devsync";
     String cookie, issuer, callback, github, schema, authorize;
     int port;
 
@@ -39,7 +41,7 @@ class ProviderFlowTest {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .header("X-Forwarded-Host", URI.create(issuer).getHost()).header("X-Forwarded-Proto","https");
         if (form != null) {
-            request.header("Authorization","Basic " + Base64.getEncoder().encodeToString(("devsync:" + secret).getBytes()))
+            request.header("Authorization","Basic " + Base64.getEncoder().encodeToString((clientName + ":" + (clientName.equals("second") ? secondSecret : secret)).getBytes()))
                     .header("Content-Type","application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form));
         } else if (cookie != null) request.header("Cookie",cookie);
         var response = browser.send(request.build(), HttpResponse.BodyHandlers.ofString());
@@ -88,11 +90,60 @@ class ProviderFlowTest {
         assertTrue(jwt.verify(new RSASSAVerifier(key.toPublicJWK())));
         var claims = jwt.getJWTClaimsSet();
         assertEquals(issuer, claims.getIssuer());
-        assertEquals(List.of("devsync"), claims.getAudience());
+        assertEquals(List.of(clientName), claims.getAudience());
         assertEquals("test-nonce", claims.getStringClaim("nonce"));
         assertNotNull(claims.getStringClaim("sid"));
         assertFalse(cookie.contains(claims.getStringClaim("sid")));
         return jwt;
+    }
+
+    void verifyDelivery(JdbcTemplate db, org.springframework.context.ConfigurableApplicationContext app,
+            RSAKey key) throws Exception {
+        var receiver = HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var seen = new java.util.concurrent.ConcurrentHashMap<String,Integer>();
+        receiver.createContext("/", exchange -> {
+            try {
+                String body = new String(exchange.getRequestBody().readAllBytes());
+                var token = SignedJWT.parse(body.substring("logout_token=".length()));
+                var claims = token.getJWTClaimsSet();
+                if (!token.verify(new RSASSAVerifier(key.toPublicJWK())) ||
+                        !claims.getAudience().equals(List.of(exchange.getRequestURI().getPath().substring(1))) ||
+                        !issuer.equals(claims.getIssuer()) || claims.getClaim("nonce") != null ||
+                        claims.getClaim("events")==null) throw new IllegalStateException();
+                int attempt = seen.merge(claims.getJWTID(),1,Integer::sum);
+                exchange.sendResponseHeaders(attempt==1 ? 503 : 200,-1);
+            } catch (Exception invalid) { exchange.sendResponseHeaders(400,-1); }
+            finally { exchange.close(); }
+        });
+        receiver.start();
+        try {
+            String base = "http://127.0.0.1:"+receiver.getAddress().getPort();
+            var destinations = Map.of("devsync",URI.create(base+"/devsync"),"second",URI.create(base+"/second"));
+            for (int i=0;i<2;i++) {
+                db.update("update logout_outbox set due_at=now()");
+                new LogoutDelivery(db,new JWKSet(key),app.getBean(org.springframework.security.oauth2.server
+                        .authorization.settings.AuthorizationServerSettings.class),destinations).deliver();
+                assertEquals(i*4,db.queryForObject(
+                        "select count(*) from logout_outbox where delivered_at is not null",Integer.class));
+            }
+            assertEquals(4,seen.size());
+        } finally { receiver.stop(0); }
+    }
+
+    void logout(String sid, boolean all, String origin) throws Exception {
+        String params = "client_id=devsync&logout_hint="+sid+"&post_logout_redirect_uri="+origin+"/";
+        var confirm = send("/connect/logout?"+params,null);
+        assertEquals(200,confirm.statusCode());
+        var match = java.util.regex.Pattern.compile("name=\"_csrf\" value=\"([^\"]+)").matcher(confirm.body());
+        assertTrue(match.find());
+        var uri = URI.create("http://127.0.0.1:"+port+"/connect/logout"+(all?"-all":""));
+        for (boolean valid : List.of(false,true)) {
+            var req = HttpRequest.newBuilder(uri).header("Cookie",cookie)
+                    .header("Content-Type","application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(params+(valid?"&_csrf="+match.group(1):""))).build();
+            var result = browser.send(req,HttpResponse.BodyHandlers.discarding());
+            assertEquals(valid?303:403,result.statusCode());
+        }
     }
 
     @Test
@@ -130,7 +181,7 @@ class ProviderFlowTest {
                     + "create_date timestamp, devsync_user_onboarded boolean, user_status text)");
             db.execute("create table oauth_provider(id text primary key, oauth_provider text, provider_id text,"
                     + "create_date timestamp, token_status text, oauth_user_id text)");
-            for (String migration : List.of("V001__auth_sessions","V002__github_credentials","V003__oidc")) {
+            for (String migration : List.of("V001__auth_sessions","V002__github_credentials","V003__oidc","V004__logout")) {
                 db.execute(new String(new ClassPathResource("db/migration/" + migration + ".sql").getContentAsByteArray()));
             }
             var first = new RSAKeyGenerator(2048).keyID("first").generate();
@@ -153,7 +204,7 @@ class ProviderFlowTest {
                         "--app.jwt.secret=fixture","--app.jwt.expiration-minutes=15",
                         "--GITHUB_TOKEN_KEY=" + Base64.getEncoder().encodeToString(new byte[32]),
                         "--GITHUB_TOKEN_PREVIOUS_KEY=","--GITHUB_TOKEN_MIGRATE=false",
-                        "--app.oidc.issuer=" + issuer,"--app.devsync.origin=" + origin,
+                        "--app.oidc.delivery-ms=3600000","--app.oidc.issuer=" + issuer,"--app.devsync.origin=" + origin,
                         "--app.oidc.client-hash=" + hash,"--app.oidc.key-file=" + file,
                         "--spring.security.oauth2.client.registration.github-sso.provider=mock",
                         "--spring.security.oauth2.client.registration.github-sso.client-id=mock",
@@ -218,11 +269,57 @@ class ProviderFlowTest {
                     assertEquals(subject, identity.signIn(fixture.get("githubId").asString()));
                     assertNull(db.queryForObject("select username from oauth_user",String.class));
                     assertNotEquals(subject, identity.signIn(fixture.get("otherGithubId").asString()));
+                    var service = app.getBean(Revocations.class);
+                    assertTrue(service.status("devsync",subject,sid).active());
+                    assertFalse(service.status("other",subject,sid).active());
+                    var probe = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/internal/v1/session-status"))
+                            .header("Content-Type","application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+                                    Map.of("subject",subject,"sid",sid))));
+                    assertEquals(401,browser.send(probe.build(),HttpResponse.BodyHandlers.discarding()).statusCode());
+                    probe.header("Authorization","Basic "+Base64.getEncoder().encodeToString(("devsync:"+secret).getBytes()));
+                    assertTrue(json.readTree(browser.send(probe.build(),HttpResponse.BodyHandlers.ofString())
+                            .body()).get("active").asBoolean());
+                    var repo = app.getBean(org.springframework.security.oauth2.server.authorization.client
+                            .RegisteredClientRepository.class);
+                    repo.save(org.springframework.security.oauth2.server.authorization.client.RegisteredClient
+                            .from(client).id("second").clientId("second")
+                            .clientSecret("{bcrypt}" + new BCryptPasswordEncoder().encode(secondSecret)).build());
+                    clientName = "second";
+                    token(code(redirect(authorize.replace("client_id=devsync","client_id=second"))),key);
+                    clientName = "devsync";
+                    assertTrue(service.status("second",subject,sid).active());
+                    String firstCookie = cookie;
+                    cookie = null;
+                    String next = redirect("/login/oauth2/code/github?code=mock&state=" + start());
+                    var otherClaims = token(code(redirect(next.substring(issuer.length()))),key).getJWTClaimsSet();
+                    String otherSid = otherClaims.getStringClaim("sid");
+                    assertNotEquals(sid, otherSid);
+                    String otherCookie = cookie;
+                    cookie = firstCookie;
+                    String outstanding = code(redirect(authorize));
+                    logout(sid,false,origin);
+                    assertEquals(400,exchange(outstanding,verifier).statusCode());
+                    assertFalse(service.status("devsync",subject,sid).active());
+                    assertTrue(service.status("devsync",subject,otherSid).active());
+                    assertEquals(2,db.queryForObject("select count(*) from logout_outbox",Integer.class));
+                    cookie = otherCookie;
                     String disabledCode = code(redirect(authorize));
                     db.update("update oauth_user set user_status='Disabled' where id=?",subject);
                     assertEquals(400,exchange(disabledCode, verifier).statusCode());
                     assertThrows(org.springframework.security.authentication.DisabledException.class,
                             () -> identity.signIn(fixture.get("githubId").asString()));
+                    db.update("update oauth_user set user_status='Active' where id=?",subject);
+                    cookie = null;
+                    String third = redirect("/login/oauth2/code/github?code=mock&state=" + start());
+                    String thirdSid = token(code(redirect(third.substring(issuer.length()))),key)
+                            .getJWTClaimsSet().getStringClaim("sid");
+                    cookie = otherCookie;
+                    logout(otherSid,true,origin);
+                    assertFalse(service.status("devsync",subject,thirdSid).active());
+                    verifyDelivery(db, app, key);
+                    assertEquals(4,db.queryForObject("select count(*) from logout_outbox",Integer.class));
+                    assertFalse(service.status("devsync",subject,otherSid).active());
 
                 }
             }

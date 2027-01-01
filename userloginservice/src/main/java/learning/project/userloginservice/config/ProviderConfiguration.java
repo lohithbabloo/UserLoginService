@@ -123,7 +123,7 @@ class ProviderConfiguration {
             var matches = db.queryForList("""
                     select l.sid from oidc_session_link l join spring_session s on s.session_id=l.provider_session
                     where l.authorization_id=? and l.subject=? and l.client_id=? and s.principal_name=l.subject
-                    and s.expiry_time>?
+                    and not exists(select 1 from revoked_sso where provider_session=l.provider_session) and s.expiry_time>?
                     """, String.class, context.getAuthorization().getId(), subject,
                     context.getRegisteredClient().getClientId(), System.currentTimeMillis());
             if (matches.size() != 1 || users.findByIdAndStatus(subject, Constants.STATUS_ACTIVE).isEmpty()) {
